@@ -287,8 +287,16 @@ export class KoolbaseRevisionMismatchError extends KoolbaseDataError {
     message?: string,
     readonly expectedRevision?: number,
     readonly currentRevision?: number,
-    /** The record as the server holds it now. */
-    readonly current?: Record<string, unknown>
+    /**
+     * The record as the server holds it now. Absent when the caller may not
+     * read it ({@link readable} false): a failed write never discloses it.
+     */
+    readonly current?: Record<string, unknown>,
+    /**
+     * Whether the caller may read the record now. False: the server withheld
+     * it and said only the revisions. Undefined from an older API.
+     */
+    readonly readable?: boolean
   ) {
     super(message ?? 'The record has changed since you read it', 'revision_mismatch');
     this.name = 'KoolbaseRevisionMismatchError';
@@ -648,13 +656,15 @@ export function koolbaseDataError(
         expected_revision?: number;
         current_revision?: number;
         record?: Record<string, unknown>;
+        readable?: boolean;
       };
       return attach(
         new KoolbaseRevisionMismatchError(
           message,
           d.expected_revision,
           d.current_revision,
-          d.record
+          d.record,
+          typeof d.readable === 'boolean' ? d.readable : undefined
         )
       );
     }

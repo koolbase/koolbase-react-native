@@ -67,9 +67,18 @@ function batchOpToWire(op: BatchOp): Record<string, unknown> {
     case 'insert':
       return { type: 'insert', collection: op.collection, data: op.data };
     case 'update':
-      return { type: 'update', record_id: op.recordId, data: op.data };
+      return {
+        type: 'update',
+        record_id: op.recordId,
+        data: op.data,
+        ...(op.expectedRevision !== undefined ? { expected_revision: op.expectedRevision } : {}),
+      };
     case 'delete':
-      return { type: 'delete', record_id: op.recordId };
+      return {
+        type: 'delete',
+        record_id: op.recordId,
+        ...(op.expectedRevision !== undefined ? { expected_revision: op.expectedRevision } : {}),
+      };
     case 'upsert':
       return {
         type: 'upsert',

@@ -787,8 +787,19 @@ export interface SignInWithGoogleParams {
 
 export type BatchOp =
   | { type: 'insert'; collection: string; data: Record<string, unknown> }
-  | { type: 'update'; recordId: string; data: Record<string, unknown> }
-  | { type: 'delete'; recordId: string }
+  | {
+      type: 'update';
+      recordId: string;
+      data: Record<string, unknown>;
+      /** Conditional: applies only if the record still carries this revision; a mismatch rolls back the whole batch. */
+      expectedRevision?: number;
+    }
+  | {
+      type: 'delete';
+      recordId: string;
+      /** Conditional, as update's (needs the API with conditional batch deletes). */
+      expectedRevision?: number;
+    }
   | {
       type: 'upsert';
       collection: string;
@@ -809,8 +820,18 @@ export const BatchOp = {
   update: (
     recordId: string,
     data: Record<string, unknown>,
-  ): BatchOp => ({ type: 'update', recordId, data }),
-  delete: (recordId: string): BatchOp => ({ type: 'delete', recordId }),
+    opts?: { expectedRevision?: number },
+  ): BatchOp => ({
+    type: 'update',
+    recordId,
+    data,
+    ...(opts?.expectedRevision !== undefined ? { expectedRevision: opts.expectedRevision } : {}),
+  }),
+  delete: (recordId: string, opts?: { expectedRevision?: number }): BatchOp => ({
+    type: 'delete',
+    recordId,
+    ...(opts?.expectedRevision !== undefined ? { expectedRevision: opts.expectedRevision } : {}),
+  }),
   upsert: (
     collection: string,
     opts: { match: Record<string, unknown>; data: Record<string, unknown> },

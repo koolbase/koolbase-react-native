@@ -1,3 +1,11 @@
+## 12.50.0
+
+Conditional batches, and conflicts that never show what you cannot read. Needs the API with E4a (conditional batch deletes, `readable` on conflicts).
+
+- **`BatchOp.update(id, data, { expectedRevision })` and `BatchOp.delete(id, { expectedRevision })`** make a batch op conditional: it applies only if the record still carries that revision, and a mismatch rolls back the whole batch with `KoolbaseRevisionMismatchError`. Without the option, ops are unconditional, as before.
+- **`KoolbaseRevisionMismatchError.readable`**: `false` when you may not read the record now. The server then withholds it and says only the revisions, so `current` is undefined. `true` when `current` carries the record. Undefined from an older API. An offline conflict on a withheld record keeps working: its server version is unknown, and every field you changed counts as divergent.
+- Revisions up to 2^53 − 1 travel exactly.
+
 ## 12.49.0
 
 A batch re-reads the lists it changed. Used by apps the Koolbase Designer exports (a phone list's bulk Set status and Delete).
