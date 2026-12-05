@@ -313,7 +313,10 @@ export class SyncEngine {
     } else if (write.operation === 'update') {
       res = await sessionFetch(url, {
         method: 'PATCH',
-        headers,
+        // E4a: the write's own id as its key, so an update whose response was
+        // lost replays as a success instead of meeting its own revision as a
+        // conflict on the next attempt.
+        headers: { ...headers, 'Idempotency-Key': write.id },
         // The revision the change was composed against. The server applies it
         // only if the record still carries that revision, so nothing can land
         // between the client deciding the write is safe and the server applying
@@ -330,7 +333,10 @@ export class SyncEngine {
         write.baseRevision !== undefined
           ? `?expected_revision=${write.baseRevision}`
           : '';
-      res = await sessionFetch(`${url}${q}`, { method: 'DELETE', headers });
+      res = await sessionFetch(`${url}${q}`, {
+        method: 'DELETE',
+        headers: { ...headers, 'Idempotency-Key': write.id },
+      });
     }
 
     if (res.status === 401) {

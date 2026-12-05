@@ -843,6 +843,43 @@ export const BatchOp = {
   }),
 };
 
+/**
+ * Options for a write that must run exactly once (E4a).
+ *
+ * `idempotencyKey`: 16 to 128 letters, digits, `_` or `-`, one per logical
+ * write and the same on every retry of it. The server runs the write once;
+ * a retry gets the original answer, and the same key with a different write
+ * is refused with `idempotency_key_reused`.
+ */
+export interface KeyedWriteOptions {
+  idempotencyKey?: string;
+}
+
+/**
+ * What a keyed `mutate` returned (E4a).
+ *
+ * On a first run, `results` holds each operation's result. On a retry the
+ * server already ran, `replayed` is true and `outcome` holds what the
+ * original write did (each record as that write left it) while `current`
+ * holds each record as it is now -- never merged. A record the caller can no
+ * longer read comes back as `{ $id, readable: false }`, with no values.
+ */
+export interface MutationResult {
+  replayed: boolean;
+  results?: BatchResult[];
+  outcome?: Array<{
+    type: string;
+    collection?: string;
+    id?: string;
+    revisionBefore?: number;
+    revisionAfter?: number;
+    created?: boolean;
+    record?: Record<string, unknown>;
+  }>;
+  current?: Array<Record<string, unknown> | null>;
+  valuesOmitted?: boolean;
+}
+
 export interface BatchResult {
   type: string;
   record?: KoolbaseRecord;

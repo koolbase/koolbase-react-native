@@ -23,7 +23,9 @@ import { testPlatform } from './platform';
 
 const config = { baseUrl: 'https://api.test', publicKey: 'pk' } as never;
 const user = { id: 'admin', email: 'a@b.test', verified: true };
-const session = { access_token: 'at', refresh_token: 'rt', expires_at: '2026-12-01T00:00:00Z', user };
+// Far in the future: a fixed date that has passed makes every request
+// refresh the session first, and the tests' answers go to the refresh.
+const session = { access_token: 'at', refresh_token: 'rt', expires_at: '2099-12-01T00:00:00Z', user };
 
 const memberJson = {
   id: 'u1',

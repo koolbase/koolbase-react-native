@@ -32,6 +32,8 @@ import {
   UpsertResult,
   BatchOp,
   BatchResult,
+  KeyedWriteOptions,
+  MutationResult,
   KoolbaseVector,
   SemanticSearchResult,
   SearchMode,
@@ -47,6 +49,11 @@ import { SyncEngine } from './sync-engine.js';
 import { recordFromWire } from './record.js';
 import { koolbaseDataError, KoolbaseDataError } from './database-errors.js';
 import { deviceZone, isTypedQuery } from './query-builder.js';
+
+/** The headers a keyed write sends (E4a); none without a key. */
+function keyHeaders(options: KeyedWriteOptions): Record<string, string> | undefined {
+  return options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : undefined;
+}
 
 function generateWriteId(): string {
   return 'local_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -138,11 +145,12 @@ export class KoolbaseDatabase {
   private async request<T>(
     method: string,
     path: string,
-    body?: unknown
+    body?: unknown,
+    extraHeaders?: Record<string, string>
   ): Promise<T> {
     const res = await sessionFetch(`${this.config.baseUrl}${path}`, {
       method,
-      headers: await this.buildHeaders(),
+      headers: { ...(await this.buildHeaders()), ...(extraHeaders ?? {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     // A 204 carries no body, and some error responses carry none either.
@@ -184,11 +192,12 @@ export class KoolbaseDatabase {
   private async requestWithStatus<T>(
     method: string,
     path: string,
-    body?: unknown
+    body?: unknown,
+    extraHeaders?: Record<string, string>
   ): Promise<{ status: number; data: T }> {
     const res = await sessionFetch(`${this.config.baseUrl}${path}`, {
       method,
-      headers: await this.buildHeaders(),
+      headers: { ...(await this.buildHeaders()), ...(extraHeaders ?? {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
@@ -361,7 +370,9 @@ export class KoolbaseDatabase {
    */
   async insert(
     collection: string,
-    data: Record<string, unknown>
+    data: Record<string, unknown>,
+    /** idempotencyKey: run this insert exactly once (E4a). */
+    options: KeyedWriteOptions = {}
   ): Promise<KoolbaseRecord> {
     const userId = this.getUserId() ?? 'anonymous';
 
@@ -372,7 +383,8 @@ export class KoolbaseDatabase {
       const raw = await this.request<Record<string, unknown>>(
         'POST',
         '/v1/sdk/db/insert',
-        { collection, data }
+        { collection, data },
+        keyHeaders(options)
       );
       const record = recordFromWire(raw);
       await invalidateCache(userId, collection);
@@ -451,12 +463,15 @@ export class KoolbaseDatabase {
   async upsert(
     collection: string,
     match: Record<string, unknown>,
-    data: Record<string, unknown>
+    data: Record<string, unknown>,
+    /** idempotencyKey: run this upsert exactly once (E4a). */
+    options: KeyedWriteOptions = {}
   ): Promise<UpsertResult> {
     const { status, data: body } = await this.requestWithStatus<Record<string, unknown>>(
       'POST',
       '/v1/sdk/db/upsert',
-      { collection, match, data }
+      { collection, match, data },
+      keyHeaders(options)
     );
 
     const created = status === 201;
@@ -526,7 +541,11 @@ export class KoolbaseDatabase {
    *   BatchOp.delete(cartItemId),
    * ]);
    */
-  async batch(operations: BatchOp[]): Promise<BatchResult[]> {
+  async batch(
+    operations: BatchOp[],
+    /** idempotencyKey: run this batch exactly once (E4a). */
+    options: KeyedWriteOptions = {}
+  ): Promise<BatchResult[]> {
     if (operations.length === 0) {
       throw new Error('batch requires at least one operation');
     }
@@ -544,7 +563,7 @@ export class KoolbaseDatabase {
 
     const body = await this.request<Record<string, unknown>>('POST', '/v1/sdk/db/batch', {
       operations: operations.map(batchOpToWire),
-    });
+    }, keyHeaders(options));
 
     const results: BatchResult[] = (
       (body.results as Array<Record<string, unknown>>) ?? []
@@ -607,7 +626,59 @@ export class KoolbaseDatabase {
     return results;
   }
 
-  // ─── Get single record ──────────────────────────────────────────────────────
+  // ─── Mutate (keyed, exactly once) ───────────────────────────────────────────
+
+  /**
+   * Run `operations` as one atomic write, exactly once per `idempotencyKey`
+   * (E4a), and say whether this call ran it or replayed it.
+   *
+   * Use one key per logical write and send the same key on every retry of it.
+   * A first run returns `results`; a retry the server had already run returns
+   * `replayed: true` with `outcome` (what the original write did) and
+   * `current` (each record as it is now). The same key with a different write
+   * throws `KoolbaseConflictError` with code `idempotency_key_reused`.
+   *
+   * Online-only, as `batch`.
+   */
+  async mutate(operations: BatchOp[], options: { idempotencyKey: string }): Promise<MutationResult> {
+    if (operations.length === 0) {
+      throw new Error('mutate requires at least one operation');
+    }
+    const body = await this.request<Record<string, unknown>>(
+      'POST',
+      '/v1/sdk/db/batch',
+      { operations: operations.map(batchOpToWire) },
+      { 'Idempotency-Key': options.idempotencyKey, 'Accept-Idempotency': 'v2' }
+    );
+    if (body?.replayed === true) {
+      const outcome = ((body.outcome as Array<Record<string, unknown>>) ?? []).map((o) => ({
+        type: (o.type as string) ?? '',
+        collection: o.collection as string | undefined,
+        id: o.id as string | undefined,
+        revisionBefore: o.revision_before as number | undefined,
+        revisionAfter: o.revision_after as number | undefined,
+        created: o.created as boolean | undefined,
+        record: o.record as Record<string, unknown> | undefined,
+      }));
+      // What the original write left behind may have changed since: live
+      // queries re-read rather than trust a cached copy.
+      void refreshCollectionQueries(undefined);
+      return {
+        replayed: true,
+        outcome,
+        current: (body.current as Array<Record<string, unknown> | null>) ?? [],
+        valuesOmitted: body.values_omitted === true,
+      };
+    }
+    const results: BatchResult[] = ((body?.results as Array<Record<string, unknown>>) ?? []).map((r) => ({
+      type: (r.type as string) ?? '',
+      record: r.record ? recordFromWire(r.record as Record<string, unknown>) : undefined,
+      created: r.created as boolean | undefined,
+      deleted: (r.deleted as boolean | undefined) ?? false,
+    }));
+    void refreshCollectionQueries(undefined);
+    return { replayed: false, results };
+  }
 
   // ─── Get single record ──────────────────────────────────────────────────────
 
@@ -1100,7 +1171,7 @@ export class KoolbaseDatabase {
     data: Record<string, unknown>,
     /** expectedRevision: apply only if the record still carries it; refused
      *  with KoolbaseRevisionMismatchError otherwise (as the Flutter SDK). */
-    options: { expectedRevision?: number } = {}
+    options: { expectedRevision?: number } & KeyedWriteOptions = {}
   ): Promise<KoolbaseRecord> {
     const userId = this.getUserId() ?? 'anonymous';
     // Resolved before the request, so a network failure has somewhere to go.
@@ -1110,7 +1181,8 @@ export class KoolbaseDatabase {
       const raw = await this.request<Record<string, unknown>>(
         'PATCH',
         `/v1/sdk/db/records/${recordId}`,
-        { data, ...(options.expectedRevision !== undefined ? { expected_revision: options.expectedRevision } : {}) }
+        { data, ...(options.expectedRevision !== undefined ? { expected_revision: options.expectedRevision } : {}) },
+        keyHeaders(options)
       );
       const updated = recordFromWire(raw);
       // Its collection's live queries re-run (every one, if the record's
@@ -1182,14 +1254,16 @@ export class KoolbaseDatabase {
     /** expectedRevision: delete only if the record still carries it (as the
      *  Flutter SDK) -- removing a record someone changed a moment ago is the
      *  more destructive stale write. */
-    options: { expectedRevision?: number } = {}
+    options: { expectedRevision?: number } & KeyedWriteOptions = {}
   ): Promise<void> {
     const userId = this.getUserId() ?? 'anonymous';
     const base = await this.resolveBaseline(userId, recordId);
     try {
       await this.request<null>(
         'DELETE',
-        `/v1/sdk/db/records/${recordId}${options.expectedRevision !== undefined ? `?expected_revision=${options.expectedRevision}` : ''}`
+        `/v1/sdk/db/records/${recordId}${options.expectedRevision !== undefined ? `?expected_revision=${options.expectedRevision}` : ''}`,
+        undefined,
+        keyHeaders(options)
       );
       await removeCachedRecord(userId, recordId);
       // Its collection is known from the baseline when the record was seen;

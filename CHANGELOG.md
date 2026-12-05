@@ -1,3 +1,11 @@
+## 12.51.0
+
+Writes that run exactly once. Needs the API with E4a idempotency (the `Idempotency-Key` header).
+
+- **`insert`, `update`, `delete`, `upsert` and `batch` take `{ idempotencyKey }`.** One key per logical write, the same on every retry of it: the server runs the write once, a retry gets the original answer, and the same key with a different write throws `KoolbaseConflictError` with code `idempotency_key_reused`. Without a key, nothing changes.
+- **`db.mutate(operations, { idempotencyKey })`** runs operations atomically, exactly once, and says whether this call ran them (`replayed: false`, `results`) or the server had already (`replayed: true`, with `outcome`: what the original write did, and `current`: each record as it is now, never merged). A record you can no longer read comes back as `{ $id, readable: false }` without values.
+- **The offline queue sends each queued update's and delete's own id as its key.** An update whose response was lost now replays as a success instead of meeting its own new revision as a conflict.
+
 ## 12.50.0
 
 Conditional batches, and conflicts that never show what you cannot read. Needs the API with E4a (conditional batch deletes, `readable` on conflicts).
