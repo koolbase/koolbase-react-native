@@ -1,3 +1,12 @@
+## 12.53.0
+
+A field compared with another field. Needs the API with C7 (the `field` value in the typed query).
+
+- **`KbValue.field(name)`** is another field of the same record, as the value of a condition: `KbField('stock').lt(KbValue.field('reorder_level'))`, `KbField('delivered_at').onOrBefore(KbValue.field('due'))`, `KbField('reviewer').neq(KbValue.field('created_by'))`. It works in lists, totals, charts and counts.
+- **What fits:** number with number; a date with a date or a date and time; a choice with a choice of the same values; a user with a user or `created_by`; a reference with a reference to the same collection. Both fields must be declared. Anything else is refused by the server with its usual query codes.
+- **A record missing either value never matches**, for every operator including `neq`. Use `isEmpty()` to find those.
+- **`incompatible_units`** is refused where the fields' roles say the amounts cannot be compared, such as two currencies. Nothing is converted.
+
 ## 12.52.0
 
 Exact totals and weighted sums. Needs the API with C5 (`exact` on aggregate answers, `sum_product`).

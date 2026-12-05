@@ -115,3 +115,32 @@ describe('the typed query', () => {
     expect(err.message).toContain('rank');
   });
 });
+
+// C7: a field compared with another field of the same record.
+describe('a field compared with another field', () => {
+  it('writes the field value the API parses', () => {
+    expect(KbField('stock').lt(KbValue.field('reorder_level'))).toEqual({
+      field: 'stock',
+      operator: 'lt',
+      value: { kind: 'field', field: 'reorder_level' },
+    });
+    expect(KbField('delivered_at').onOrBefore(KbValue.field('order_id.due_date'))).toEqual({
+      field: 'delivered_at',
+      operator: 'on_or_before',
+      value: { kind: 'field', field: 'order_id.due_date' },
+    });
+    expect(KbField('reviewer').neq(KbValue.field('created_by'))).toEqual({
+      field: 'reviewer',
+      operator: 'neq',
+      value: { kind: 'field', field: 'created_by' },
+    });
+  });
+
+  it('is a typed query, and a different one from the same field against a text', () => {
+    const byField = KbField('status').eq(KbValue.field('was'));
+    const byText = KbField('status').eq('was');
+    expect(isTypedQuery({ where: byField })).toBe(true);
+    expect(JSON.stringify(byField)).not.toBe(JSON.stringify(byText));
+  });
+});
+

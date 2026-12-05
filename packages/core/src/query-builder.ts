@@ -24,7 +24,8 @@ export type KbValueJson =
   | { kind: 'literal'; value: unknown }
   | { kind: 'relative_time'; preset: string; offset?: { amount: number; unit: 'minutes' | 'hours' | 'days' } }
   | { kind: 'caller'; path: string }
-  | { kind: 'range'; from: KbValueJson; to: KbValueJson };
+  | { kind: 'range'; from: KbValueJson; to: KbValueJson }
+  | { kind: 'field'; field: string };
 
 export type KbWhereNode =
   | { op: 'and' | 'or'; conditions: KbWhereNode[] }
@@ -92,6 +93,17 @@ export const KbValue = {
   callerUserId: (): KbValueJson => ({ kind: 'caller', path: 'user_id' }),
   /** One of the signed-in user's claims, as the server set it. Refused (caller_claim_missing) without it. */
   callerClaim: (name: string): KbValueJson => ({ kind: 'caller', path: `claims.${name}` }),
+  /**
+   * Another field of the same record, to compare this one with:
+   * `KbField('stock').lt(KbValue.field('reorder_level'))`. Both fields must be
+   * declared and their types must fit -- number with number, a date with a
+   * date or a date and time, a choice with a choice of the same values, a
+   * user with a user (or created_by), a reference with a reference to the
+   * same collection. With eq, neq, gt, gte, lt, lte, before, after,
+   * onOrBefore, onOrAfter and on. A record missing either value never
+   * matches. One hop through a reference is allowed: `'order_id.due_date'`.
+   */
+  field: (name: string): KbValueJson => ({ kind: 'field', field: name }),
 };
 
 /** A record field to filter on: a declared field, or id, created_at, updated_at, created_by. */
