@@ -1,3 +1,12 @@
+## 12.54.0
+
+Derived values and comparison with the previous period. Needs the API with C6.
+
+- **`aggregate` takes `derived`:** values the server works out from the request's measures, exactly and in one place, so an app does no arithmetic. `difference`, `ratio`, `percent_change` (a fraction: 0.25 is up 25%) and `share_of_total`. Each comes back in `group.derived[name]` as `{ value }`, a decimal string, or `{ value: null, reason }` where there is none: `no_value`, `zero_denominator`, `new` (from 0 to above 0: show "New", never a percentage), `no_change`, `no_prior_data`.
+- **`aggregate` takes `compare`:** the same measures over the period before, in one request. `{ field, period, timezone }`, where `period` is `'day' | 'week' | 'month' | 'quarter' | 'year'` (the period so far, against the same elapsed span of the one before), `{ lastDays: n }`, or `{ from, to }`. Each group gains `previous` (`values` and `exact`); the result gains `periods` (the two windows, and `partial`), `previousMatched`, `previousAccounting` and `hasPriorData`.
+- **A derived value can read the previous window:** `{ as: 'growth', op: 'percent_change', a: 'revenue', b: { measure: 'revenue', period: 'previous' } }`.
+- **A request with `derived` or `compare` reads what the caller may read.** It is never answered on a collection's wider Count rule.
+
 ## 12.53.0
 
 A field compared with another field. Needs the API with C7 (the `field` value in the typed query).

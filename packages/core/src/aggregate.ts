@@ -80,6 +80,75 @@ export type KoolbaseMeasure =
       as: string;
     };
 
+/** A measure a derived value reads: its name, or its value over the previous window of a comparison. */
+export type KoolbaseDerivedOperand = string | { measure: string; period: 'previous' };
+
+/**
+ * A value the server works out from the request's measures, exactly and in
+ * one place, so an app does no arithmetic of its own:
+ * - `difference`: a minus b
+ * - `ratio`: a divided by b
+ * - `percent_change`: from b to a, as a fraction (0.25 is up 25%)
+ * - `share_of_total`: a group's value over the same measure across every group
+ */
+export type KoolbaseDerived =
+  | {
+      as: string;
+      op: 'difference' | 'ratio' | 'percent_change';
+      a: KoolbaseDerivedOperand;
+      b: KoolbaseDerivedOperand;
+    }
+  | { as: string; op: 'share_of_total'; a: string; b?: never };
+
+/**
+ * The same measures over the period before, in one request.
+ *
+ * `field` is a declared date or date-and-time field, or `created_at`.
+ * `period` is a calendar period that is still running (`'month'` compares
+ * this month so far with the same days of last month), the last n days
+ * against the n before, or a range against one of the same length just
+ * before it. `timezone` is required: it decides where a day and a month begin.
+ */
+export interface KoolbaseCompare {
+  field: string;
+  period:
+    | 'day'
+    | 'week'
+    | 'month'
+    | 'quarter'
+    | 'year'
+    | { lastDays: number }
+    | { from: string; to: string };
+  timezone: string;
+}
+
+/** A derived answer: its exact value as a decimal string, or why there is none. */
+export interface KoolbaseDerivedValue {
+  value: string | null;
+  /**
+   * - `no_value`: an operand had nothing to count
+   * - `zero_denominator`: a ratio, share or change with nothing to divide by
+   * - `new`: a change from 0 to above 0 -- show "New", never a percentage
+   * - `no_change`: from 0 to 0 (value is "0")
+   * - `no_prior_data`: nothing at all before the current period, so there is no comparison
+   */
+  reason?: 'no_value' | 'zero_denominator' | 'new' | 'no_change' | 'no_prior_data';
+}
+
+/** A window of time: `from` included, `to` not. ISO 8601. */
+export interface KoolbaseSpan {
+  from: string;
+  to: string;
+}
+
+/** What a comparison compared, to caption it truthfully. */
+export interface KoolbasePeriods {
+  current: KoolbaseSpan;
+  previous: KoolbaseSpan;
+  /** A calendar period still running: `previous` is the same elapsed span of the one before. */
+  partial: boolean;
+}
+
 /** One aggregation request. */
 export interface KoolbaseAggregateRequest {
   collection: string;
@@ -97,6 +166,14 @@ export interface KoolbaseAggregateRequest {
   groupBy?: KoolbaseGroupBy;
   /** At least one. */
   measures: KoolbaseMeasure[];
+  /**
+   * Values worked out from the measures, on the server. At most 8. A request
+   * with `derived` or `compare` reads what the caller may read: it is never
+   * answered on a collection's wider Count rule.
+   */
+  derived?: KoolbaseDerived[];
+  /** The same measures over the period before. */
+  compare?: KoolbaseCompare;
 }
 
 /** One category and its numbers. */
@@ -120,6 +197,13 @@ export interface KoolbaseAggregateGroup {
    * and never nothing.
    */
   fewerThan?: number;
+  /** With `compare`: the measures over the previous window, in the same two forms. */
+  previous?: {
+    values: Record<string, number | null>;
+    exact: Record<string, string | null>;
+  };
+  /** With `derived`: each derived value, keyed by its `as`. */
+  derived?: Record<string, KoolbaseDerivedValue>;
 }
 
 /**
@@ -169,4 +253,16 @@ export interface KoolbaseAggregateResult {
    * the caller may read, under the collection's Count rule.
    */
   fewerThan?: number;
+  /** With `compare`: the two windows that were compared. */
+  periods?: KoolbasePeriods;
+  /** With `compare`: records matched in the previous window. */
+  previousMatched?: number;
+  /** With `compare`: the previous window's accounting, per measure. */
+  previousAccounting?: Record<string, KoolbaseAggregateAccounting>;
+  /**
+   * With `compare`: false when nothing the caller may read lies before the
+   * current period at all -- "this did not exist last month", as distinct
+   * from "nothing was sold last month".
+   */
+  hasPriorData?: boolean;
 }

@@ -21,6 +21,8 @@ import {
   KoolbaseAggregateAccounting,
   KoolbaseAggregateRequest,
   KoolbaseAggregateResult,
+  KoolbaseDerivedValue,
+  KoolbasePeriods,
 } from './aggregate.js';
 import { KoolbaseConflict, ConflictResolver } from './conflict.js';
 import { PendingWrite, toPendingWrite } from './pending-write.js';
@@ -872,26 +874,47 @@ export class KoolbaseDatabase {
           ...(m.byScale ? { by_scale: m.byScale } : {}),
           as: m.as,
         })),
+        // C6: values the server derives from the measures, and a comparison
+        // with the previous period.
+        ...(request.derived?.length ? { derived: request.derived } : {}),
+        ...(request.compare
+          ? {
+              compare: {
+                field: request.compare.field,
+                period:
+                  typeof request.compare.period === 'object' && 'lastDays' in request.compare.period
+                    ? { last_days: request.compare.period.lastDays }
+                    : request.compare.period,
+                timezone: request.compare.timezone,
+              },
+            }
+          : {}),
       }
     );
 
-    const accounting: Record<string, KoolbaseAggregateAccounting> = {};
-    for (const [name, a] of Object.entries(
-      (raw.accounting as Record<string, Record<string, unknown>>) ?? {}
-    )) {
-      accounting[name] = {
-        counted: Number(a.counted ?? 0),
-        skipped: Number(a.skipped ?? 0),
-        skippedReason: a.skipped_reason as
-          | 'missing'
-          | 'not_numeric'
-          | 'mixed'
-          | undefined,
-        ...(a.skipped_by_field && typeof a.skipped_by_field === 'object'
-          ? { skippedByField: a.skipped_by_field as Record<string, number> }
-          : {}),
-      };
-    }
+    const accountingOf = (
+      rawAccounting: unknown
+    ): Record<string, KoolbaseAggregateAccounting> => {
+      const out: Record<string, KoolbaseAggregateAccounting> = {};
+      for (const [name, a] of Object.entries(
+        (rawAccounting as Record<string, Record<string, unknown>>) ?? {}
+      )) {
+        out[name] = {
+          counted: Number(a.counted ?? 0),
+          skipped: Number(a.skipped ?? 0),
+          skippedReason: a.skipped_reason as
+            | 'missing'
+            | 'not_numeric'
+            | 'mixed'
+            | undefined,
+          ...(a.skipped_by_field && typeof a.skipped_by_field === 'object'
+            ? { skippedByField: a.skipped_by_field as Record<string, number> }
+            : {}),
+        };
+      }
+      return out;
+    };
+    const accounting = accountingOf(raw.accounting);
 
     return {
       groups: ((raw.groups as Record<string, unknown>[]) ?? []).map((g) => ({
@@ -901,6 +924,20 @@ export class KoolbaseDatabase {
         exact: (g.exact as Record<string, string | null>) ?? {},
         // Below the collection's count minimum (#299): "Fewer than N".
         ...(typeof g.fewer_than === 'number' ? { fewerThan: g.fewer_than } : {}),
+        // C6: the previous window's measures, and the derived values.
+        ...(g.previous && typeof g.previous === 'object'
+          ? {
+              previous: {
+                values:
+                  ((g.previous as Record<string, unknown>).values as Record<string, number | null>) ?? {},
+                exact:
+                  ((g.previous as Record<string, unknown>).exact as Record<string, string | null>) ?? {},
+              },
+            }
+          : {}),
+        ...(g.derived && typeof g.derived === 'object'
+          ? { derived: g.derived as Record<string, KoolbaseDerivedValue> }
+          : {}),
       })),
       matched: Number(raw.matched ?? 0),
       accounting,
@@ -910,6 +947,15 @@ export class KoolbaseDatabase {
       // Below the collection's count minimum (#299): matched is 0 and the
       // number is not said -- show "Fewer than N", never 0.
       ...(typeof raw.fewer_than === 'number' ? { fewerThan: raw.fewer_than } : {}),
+      // C6, with compare: what was compared, and the previous window's own counts.
+      ...(raw.periods && typeof raw.periods === 'object'
+        ? { periods: raw.periods as KoolbasePeriods }
+        : {}),
+      ...(typeof raw.previous_matched === 'number' ? { previousMatched: raw.previous_matched } : {}),
+      ...(raw.previous_accounting && typeof raw.previous_accounting === 'object'
+        ? { previousAccounting: accountingOf(raw.previous_accounting) }
+        : {}),
+      ...(typeof raw.has_prior_data === 'boolean' ? { hasPriorData: raw.has_prior_data } : {}),
     };
   }
 

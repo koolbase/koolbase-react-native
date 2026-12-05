@@ -296,4 +296,95 @@ describe('aggregate with the typed filter', () => {
     expect(r.groups[0].exact).toEqual({});
     expect(r.groups[0].values.n).toBe(4);
   });
+
+  // C6: derived values and comparison with the previous period.
+  it('sends derived values and a comparison as the API reads them', async () => {
+    respond({ groups: [], matched: 0, accounting: {} });
+
+    await db().aggregate({
+      collection: 'sales',
+      measures: [{ aggregate: 'sum', field: 'amount', as: 'revenue' }],
+      derived: [
+        { as: 'share', op: 'share_of_total', a: 'revenue' },
+        { as: 'growth', op: 'percent_change', a: 'revenue', b: { measure: 'revenue', period: 'previous' } },
+      ],
+      compare: { field: 'paid_at', period: { lastDays: 7 }, timezone: 'Africa/Accra' },
+    });
+
+    const calls = (global.fetch as jest.Mock).mock.calls;
+    const body = JSON.parse(calls[calls.length - 1][1].body);
+    expect(body.derived).toEqual([
+      { as: 'share', op: 'share_of_total', a: 'revenue' },
+      { as: 'growth', op: 'percent_change', a: 'revenue', b: { measure: 'revenue', period: 'previous' } },
+    ]);
+    expect(body.compare).toEqual({ field: 'paid_at', period: { last_days: 7 }, timezone: 'Africa/Accra' });
+  });
+
+  it('a calendar period is sent as its name, and neither key is sent when absent', async () => {
+    respond({ groups: [], matched: 0, accounting: {} });
+    await db().aggregate({
+      collection: 'sales',
+      measures: [{ aggregate: 'count', as: 'n' }],
+      compare: { field: 'created_at', period: 'month', timezone: 'Africa/Accra' },
+    });
+    let calls = (global.fetch as jest.Mock).mock.calls;
+    expect(JSON.parse(calls[calls.length - 1][1].body).compare.period).toBe('month');
+
+    respond({ groups: [], matched: 0, accounting: {} });
+    await db().aggregate({ collection: 'sales', measures: [{ aggregate: 'count', as: 'n' }] });
+    calls = (global.fetch as jest.Mock).mock.calls;
+    const body = JSON.parse(calls[calls.length - 1][1].body);
+    expect('derived' in body).toBe(false);
+    expect('compare' in body).toBe(false);
+  });
+
+  it('maps the previous window, the derived values and what was compared', async () => {
+    respond({
+      groups: [
+        {
+          category: '',
+          values: { revenue: 150 },
+          exact: { revenue: '150' },
+          previous: { values: { revenue: 100 }, exact: { revenue: '100' } },
+          derived: { growth: { value: '0.5' }, fresh: { value: null, reason: 'new' } },
+        },
+      ],
+      matched: 2,
+      accounting: { revenue: { counted: 2, skipped: 0 } },
+      periods: {
+        current: { from: '2026-12-01T00:00:00Z', to: '2026-12-05T15:30:00Z' },
+        previous: { from: '2026-11-01T00:00:00Z', to: '2026-11-05T15:30:00Z' },
+        partial: true,
+      },
+      previous_matched: 2,
+      previous_accounting: { revenue: { counted: 1, skipped: 1, skipped_reason: 'missing' } },
+      has_prior_data: true,
+    });
+
+    const r = await db().aggregate({
+      collection: 'sales',
+      measures: [{ aggregate: 'sum', field: 'amount', as: 'revenue' }],
+      compare: { field: 'paid_at', period: 'month', timezone: 'Africa/Accra' },
+    });
+
+    const g = r.groups[0];
+    expect(g.previous?.exact.revenue).toBe('100');
+    expect(g.previous?.values.revenue).toBe(100);
+    expect(g.derived?.growth).toEqual({ value: '0.5' });
+    expect(g.derived?.fresh).toEqual({ value: null, reason: 'new' });
+    expect(r.periods?.partial).toBe(true);
+    expect(r.periods?.previous.to).toBe('2026-11-05T15:30:00Z');
+    expect(r.previousMatched).toBe(2);
+    expect(r.previousAccounting?.revenue).toEqual({ counted: 1, skipped: 1, skippedReason: 'missing' });
+    expect(r.hasPriorData).toBe(true);
+  });
+
+  it('without a comparison, none of its parts appear', async () => {
+    respond({ groups: [{ category: '', values: { n: 4 }, exact: { n: '4' } }], matched: 4, accounting: {} });
+    const r = await db().aggregate({ collection: 'sales', measures: [{ aggregate: 'count', as: 'n' }] });
+    expect('previous' in r.groups[0]).toBe(false);
+    expect('derived' in r.groups[0]).toBe(false);
+    expect('periods' in r).toBe(false);
+    expect('hasPriorData' in r).toBe(false);
+  });
 });
