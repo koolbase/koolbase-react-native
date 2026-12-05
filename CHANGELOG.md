@@ -1,3 +1,12 @@
+## 12.52.0
+
+Exact totals and weighted sums. Needs the API with C5 (`exact` on aggregate answers, `sum_product`).
+
+- **`aggregate` answers carry `exact`:** every value as a decimal string computed without floating point, beside `values`. A sum of 0.10 and 0.20 is `"0.30"`; `values` holds the nearest number. Read money from `exact` and format the string; do not turn it back into a number first. Empty against an older API.
+- **A `sum_product` measure:** `{ aggregate: 'sum_product', field: 'amount', by: 'probability', as: 'weighted' }` adds up the product of two fields over the records where both are numbers. `byScale: 100` says `by` is a percentage stored 0 to 100.
+- **`accounting[name].skippedByField`** on a `sum_product`: how many skipped records lacked a usable number in each of the two fields.
+- **Two new refusals to expect** on totals over fields with a money role: `mixed_currencies` (amounts in more than one currency, neither grouped by the currency field nor filtered to one) and `incompatible_units` (the product of two amounts of money).
+
 ## 12.51.0
 
 Writes that run exactly once. Needs the API with E4a idempotency (the `Idempotency-Key` header).

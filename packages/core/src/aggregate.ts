@@ -55,12 +55,28 @@ export type KoolbaseGroupBy =
  * `count` counts RECORDS, so it takes no field and skips nothing. The others
  * read a field, and a record whose value is missing or not a number is
  * skipped and reported in the result's accounting.
+ *
+ * `sum_product` adds up the product of two fields -- amount times
+ * probability -- over the records where BOTH are numbers. `byScale: 100`
+ * says `by` is a percentage stored 0 to 100, so 40 multiplies as 0.4; when
+ * the field is declared a percent or probability, its declared scale is used
+ * and need not be sent.
  */
 export type KoolbaseMeasure =
-  | { aggregate: 'count'; field?: never; as: string }
+  | { aggregate: 'count'; field?: never; by?: never; byScale?: never; as: string }
   | {
       aggregate: 'sum' | 'avg' | 'min' | 'max';
       field: string;
+      by?: never;
+      byScale?: never;
+      as: string;
+    }
+  | {
+      aggregate: 'sum_product';
+      field: string;
+      /** The second field: each record contributes field times by. */
+      by: string;
+      byScale?: 1 | 100;
       as: string;
     };
 
@@ -90,6 +106,15 @@ export interface KoolbaseAggregateGroup {
   /** Keyed by each measure's `as`. Null where a group had nothing to measure. */
   values: Record<string, number | null>;
   /**
+   * Every value as an exact decimal string, computed without floating point:
+   * `"1234.50"`, never 1234.4999999. Same keys and the same nulls as
+   * `values`. Read money from here, and format the string: do not turn it
+   * back into a number first. A sum, min, max and sum_product are exact; an
+   * average is given to 12 decimal places; a count is an integer. Empty
+   * against an API from before exact totals.
+   */
+  exact: Record<string, string | null>;
+  /**
    * The collection's count minimum (#299), when this group's count was below
    * it: every value is null, and what to show is "Fewer than N" -- never 0,
    * and never nothing.
@@ -110,6 +135,12 @@ export interface KoolbaseAggregateAccounting {
   skipped: number;
   /** Present when skipped > 0. */
   skippedReason?: 'missing' | 'not_numeric' | 'mixed';
+  /**
+   * `sum_product` only, when skipped > 0: how many skipped records had no
+   * usable number in each of its two fields. A record lacking both counts
+   * under both.
+   */
+  skippedByField?: Record<string, number>;
 }
 
 /** The whole answer, including what could not be counted. */

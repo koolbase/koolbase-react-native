@@ -867,6 +867,9 @@ export class KoolbaseDatabase {
         measures: request.measures.map((m) => ({
           aggregate: m.aggregate,
           ...(m.field ? { field: m.field } : {}),
+          // sum_product: the second field, and its scale when given.
+          ...(m.by ? { by: m.by } : {}),
+          ...(m.byScale ? { by_scale: m.byScale } : {}),
           as: m.as,
         })),
       }
@@ -884,6 +887,9 @@ export class KoolbaseDatabase {
           | 'not_numeric'
           | 'mixed'
           | undefined,
+        ...(a.skipped_by_field && typeof a.skipped_by_field === 'object'
+          ? { skippedByField: a.skipped_by_field as Record<string, number> }
+          : {}),
       };
     }
 
@@ -891,6 +897,8 @@ export class KoolbaseDatabase {
       groups: ((raw.groups as Record<string, unknown>[]) ?? []).map((g) => ({
         category: String(g.category ?? ''),
         values: (g.values as Record<string, number | null>) ?? {},
+        // Exact decimals, as strings (C5): money is read from here.
+        exact: (g.exact as Record<string, string | null>) ?? {},
         // Below the collection's count minimum (#299): "Fewer than N".
         ...(typeof g.fewer_than === 'number' ? { fewerThan: g.fewer_than } : {}),
       })),

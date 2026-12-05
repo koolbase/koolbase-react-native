@@ -229,5 +229,71 @@ describe('aggregate with the typed filter', () => {
     ).rejects.toThrow(TypeError);
     expect(global.fetch).not.toHaveBeenCalled();
   });
-});
 
+  // C5: exact totals and the weighted sum.
+  it('sends a sum_product with its second field and scale', async () => {
+    respond({ groups: [], matched: 0, accounting: {} });
+
+    await db().aggregate({
+      collection: 'deals',
+      measures: [
+        { aggregate: 'sum_product', field: 'amount', by: 'probability', byScale: 100, as: 'weighted' },
+        { aggregate: 'sum', field: 'amount', as: 'total' },
+      ],
+    });
+
+    const calls = (global.fetch as jest.Mock).mock.calls;
+    expect(JSON.parse(calls[calls.length - 1][1].body).measures).toEqual([
+      { aggregate: 'sum_product', field: 'amount', by: 'probability', by_scale: 100, as: 'weighted' },
+      { aggregate: 'sum', field: 'amount', as: 'total' },
+    ]);
+  });
+
+  it('hands exact decimals through as strings, never as numbers', async () => {
+    respond({
+      groups: [
+        {
+          category: '',
+          values: { total: 0.3, weighted: null },
+          exact: { total: '0.30', weighted: null },
+        },
+      ],
+      matched: 3,
+      accounting: {
+        weighted: {
+          counted: 0,
+          skipped: 3,
+          skipped_reason: 'missing',
+          skipped_by_field: { amount: 0, probability: 3 },
+        },
+      },
+    });
+
+    const r = await db().aggregate({
+      collection: 'deals',
+      measures: [
+        { aggregate: 'sum', field: 'amount', as: 'total' },
+        { aggregate: 'sum_product', field: 'amount', by: 'probability', as: 'weighted' },
+      ],
+    });
+
+    expect(r.groups[0].exact.total).toBe('0.30');
+    expect(typeof r.groups[0].exact.total).toBe('string');
+    expect(r.groups[0].exact.weighted).toBeNull();
+    expect(r.groups[0].values.total).toBe(0.3);
+    expect(r.accounting.weighted.skippedByField).toEqual({ amount: 0, probability: 3 });
+    expect(r.accounting.total).toBeUndefined();
+  });
+
+  it('answers an empty exact against an API from before exact totals', async () => {
+    respond({ groups: [{ category: '', values: { n: 4 } }], matched: 4, accounting: {} });
+
+    const r = await db().aggregate({
+      collection: 'orders',
+      measures: [{ aggregate: 'count', as: 'n' }],
+    });
+
+    expect(r.groups[0].exact).toEqual({});
+    expect(r.groups[0].values.n).toBe(4);
+  });
+});
