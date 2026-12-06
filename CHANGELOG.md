@@ -1,3 +1,7 @@
+## 12.55.0
+
+Sort by a Choice field's declared order (needs the API of 6 Dec 2026): `KbSort.choices(field, dir)` orders records as the field's choices are declared, on the server, before paging. Undeclared values follow, then empty ones. Same contract as koolbase_flutter 12.66.0.
+
 ## 12.54.0
 
 Derived values and comparison with the previous period. Needs the API with C6.

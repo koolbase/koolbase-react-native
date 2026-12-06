@@ -36,6 +36,13 @@ export interface KbSortField {
   dir: 'asc' | 'desc';
   /** A location field's (G5): by distance from this point, nearest first. */
   near?: { lat: number; lng: number };
+  /**
+   * A Choice field in the order its choices are declared now (Lead,
+   * Qualified, Won), where the plain sort orders by their text. Whichever
+   * way it runs: the declared choices first, then values that are not among
+   * them, then records with none.
+   */
+  by?: 'choices';
 }
 
 function checkPoint(lat: number, lng: number): void {
@@ -155,6 +162,13 @@ export function KbField(name: string) {
 export const KbSort = {
   asc: (field: string): KbSortField => ({ field, dir: 'asc' }),
   desc: (field: string): KbSortField => ({ field, dir: 'desc' }),
+  /**
+   * A Choice field in the order its choices are declared, on the server and
+   * before the page: a list grouped by a stage runs Lead, Qualified, Won,
+   * not alphabetically. Values no longer among the choices come after them,
+   * and records with no value last, whichever way it runs.
+   */
+  choices: (field: string, dir: 'asc' | 'desc' = 'asc'): KbSortField => ({ field, dir, by: 'choices' }),
   /** A location field (G5) by distance from the point, nearest first; records with no position last. */
   near: (field: string, lat: number, lng: number): KbSortField => {
     checkPoint(lat, lng);
